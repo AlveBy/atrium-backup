@@ -26,8 +26,9 @@ use Tighten\Ziggy\ZiggyServiceProvider;
 /**
  * Every test backs up a database of its own, connection "site": an SQLite
  * file, or a throwaway database on the MySQL or PostgreSQL server CI runs the
- * suite against. The panel's tables stay on the default connection, inside
- * RefreshDatabase's transaction, so a restore never touches them.
+ * suite against, named after the run's database there. The panel's tables stay
+ * on the default connection, inside RefreshDatabase's transaction, so a
+ * restore never touches them.
  *
  * Folders and destinations are temporary directories.
  */
@@ -35,12 +36,13 @@ abstract class TestCase extends Orchestra
 {
     use RefreshDatabase;
 
-    protected const SITE_DATABASE = 'atrium_backup_site';
-
     protected string $dir;
 
     /** The site connection's driver when the test began: a test may change it. */
     private string $siteDriver = 'sqlite';
+
+    /** The site connection's database when the test began: a test may change it. */
+    private string $siteDatabase = '';
 
     protected function getPackageProviders($app): array
     {
@@ -150,13 +152,25 @@ abstract class TestCase extends Orchestra
     }
 
     /**
+     * The run's database with a suffix, so runs sharing a server never meet.
+     * PostgreSQL cuts a name at 63 bytes without a word and MySQL refuses one
+     * past 64: a longer name is cut here, and a hash keeps it apart.
+     */
+    protected static function siteDatabaseName(string $database): string
+    {
+        $name = $database.'_site';
+
+        return strlen($name) <= 63 ? $name : substr($database, 0, 49).'_'.substr(hash('xxh64', $database), 0, 8).'_site';
+    }
+
+    /**
      * @param  array<string,mixed>  $default
      * @return array<string,mixed>
      */
-    private function siteConnection(array $default): array
+    protected function siteConnection(array $default): array
     {
         return match ($default['driver']) {
-            'mysql', 'mariadb', 'pgsql' => [...$default, 'database' => self::SITE_DATABASE],
+            'mysql', 'mariadb', 'pgsql' => [...$default, 'database' => self::siteDatabaseName($default['database'])],
             default => ['driver' => 'sqlite', 'database' => $this->dir.'/site.sqlite', 'prefix' => '', 'foreign_key_constraints' => true],
         };
     }
@@ -164,21 +178,22 @@ abstract class TestCase extends Orchestra
     private function createSiteDatabase(): void
     {
         $this->siteDriver = (string) config('database.connections.site.driver');
+        $this->siteDatabase = (string) config('database.connections.site.database');
 
         if ($this->siteDriver === 'sqlite') {
-            touch((string) config('database.connections.site.database'));
+            touch($this->siteDatabase);
 
             return;
         }
 
         $this->dropSiteDatabase();
-        $this->maintenance()->statement('CREATE DATABASE '.self::SITE_DATABASE);
+        $this->maintenance()->getSchemaBuilder()->createDatabase($this->siteDatabase);
     }
 
     private function dropSiteDatabase(): void
     {
         if ($this->siteDriver !== 'sqlite') {
-            $this->maintenance()->statement('DROP DATABASE IF EXISTS '.self::SITE_DATABASE);
+            $this->maintenance()->getSchemaBuilder()->dropDatabaseIfExists($this->siteDatabase);
         }
     }
 
