@@ -51,6 +51,7 @@ final class BackupLogTest extends TestCase
 
     public function test_a_run_within_the_timeout_still_blocks(): void
     {
+        $this->freezeSecond();
         config(['atrium-backup.timeout' => 60]);
         $log = new BackupLog($this->dir.'/log');
         $log->start('backup');
